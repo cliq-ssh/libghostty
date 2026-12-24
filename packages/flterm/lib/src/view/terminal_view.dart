@@ -84,7 +84,8 @@ class const TerminalView({
   /// Defaults: Command+C/V/A/K on macOS and iOS,
   /// Control+Shift+C/V/A/K on Linux and Fuchsia, and Control+C/V/A/K on
   /// Windows and Android. Custom entries with the same activator replace the
-  /// corresponding default.
+  /// corresponding default. Binding [CopyIntent], [PasteIntent],
+  /// [SelectAllIntent], or [ClearIntent] moves that action off its defaults.
   final Map<ShortcutActivator, Intent>? shortcuts,
 
   /// Scroll physics for scrollback and terminal scroll gestures.

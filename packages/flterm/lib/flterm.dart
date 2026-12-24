@@ -87,6 +87,8 @@ export 'src/links/link_settings.dart'
         LinkSettings,
         LinkType,
         LinkedFile;
+export 'src/view/shortcut_scope.dart'
+    show ClearIntent, CopyIntent, PasteIntent, SelectAllIntent;
 export 'src/view/terminal_scope.dart' show TerminalScope;
 export 'src/view/terminal_scroll_controller.dart' show TerminalScrollController;
 export 'src/view/terminal_view.dart'

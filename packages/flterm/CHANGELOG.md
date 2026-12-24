@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+### Added
+
+- **Remappable shortcuts**: `CopyIntent`, `PasteIntent`, `SelectAllIntent`, and
+  `ClearIntent` are public. Binding one in `TerminalView.shortcuts` replaces
+  that action's platform default; other defaults remain.
+
 ## 0.0.6
 
 ### Breaking

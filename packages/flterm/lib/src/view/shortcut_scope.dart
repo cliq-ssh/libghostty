@@ -7,19 +7,15 @@ import 'package:flutter/widgets.dart';
 import '../controller/terminal_controller.dart';
 
 /// Clear terminal screen and scrollback.
-@internal
 final class const ClearIntent() extends Intent;
 
 /// Copy the current terminal selection.
-@internal
 final class const CopyIntent() extends Intent;
 
 /// Paste clipboard content into the terminal.
-@internal
 final class const PasteIntent() extends Intent;
 
 /// Select all terminal content.
-@internal
 final class const SelectAllIntent() extends Intent;
 
 /// Platform-adaptive default shortcut bindings for terminal actions.
@@ -81,12 +77,20 @@ final class const ShortcutScope({
   final ValueGetter<bool>? onContentInteraction,
 
   /// Additional shortcut bindings merged over platform defaults.
+  ///
+  /// Binding a built-in intent removes its default bindings.
   final Map<ShortcutActivator, Intent>? shortcuts,
 }) extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
+    final rebound = {...?shortcuts?.values.map((intent) => intent.runtimeType)};
     return Shortcuts(
-      shortcuts: {...DefaultShortcuts.defaultsFor(), ...?shortcuts},
+      shortcuts: {
+        for (final MapEntry(:key, :value)
+            in DefaultShortcuts.defaultsFor().entries)
+          if (!rebound.contains(value.runtimeType)) key: value,
+        ...?shortcuts,
+      },
       child: Actions(
         actions: <Type, Action<Intent>>{
           CopyIntent: _ConditionalAction<CopyIntent>(
