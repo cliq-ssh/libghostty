@@ -5,6 +5,7 @@ import 'dart:io';
 import 'package:flterm/src/controller/terminal_controller.dart';
 import 'package:flterm/src/foundation.dart';
 import 'package:flterm/src/input/selection_session.dart' show SelectionEndpoint;
+import 'package:flterm/src/input/terminal_context_menu.dart';
 import 'package:flterm/src/links/link_settings.dart';
 import 'package:flterm/src/rendering.dart';
 import 'package:flterm/src/view/terminal_scope.dart';
@@ -170,6 +171,7 @@ void main() {
       double height = 480,
       Uint8List? fontData,
       TargetPlatform? platform,
+      TerminalContextMenuBuilder? contextMenuBuilder,
     }) {
       return MaterialApp(
         theme: platform == null ? null : ThemeData(platform: platform),
@@ -189,6 +191,7 @@ void main() {
               linkSettings: linkSettings,
               padding: padding,
               fontData: fontData,
+              contextMenuBuilder: contextMenuBuilder,
             ),
           ),
         ),
@@ -2439,6 +2442,182 @@ void main() {
             end: before.end.translate(0, cellHeight),
           ),
         );
+      });
+    });
+
+    group('touch context menu', () {
+      const menuKey = ValueKey('menu');
+      const endHandle = ValueKey(SelectionEndpoint.end);
+      late List<ContextMenuButtonItem> menuItems;
+      late List<String> copied;
+
+      Future<void> pumpSubject(WidgetTester tester) async {
+        menuItems = [];
+        copied = [];
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+            .setMockMethodCallHandler(SystemChannels.platform, (call) async {
+              switch (call.method) {
+                case 'Clipboard.hasStrings':
+                  return {'value': true};
+                case 'Clipboard.setData':
+                  final args = call.arguments as Map<Object?, Object?>;
+                  copied.add(args['text']! as String);
+              }
+              return null;
+            });
+        addTearDown(
+          () => TestDefaultBinaryMessengerBinding
+              .instance
+              .defaultBinaryMessenger
+              .setMockMethodCallHandler(SystemChannels.platform, null),
+        );
+        writeUtf8(controller, 'alpha bravo charlie delta echo foxtrot golf');
+        await tester.pumpWidget(
+          wrapInApp(
+            controller: controller,
+            showKeyboard: false,
+            platform: TargetPlatform.android,
+            width: 320,
+            height: 96,
+            contextMenuBuilder: (context, anchors, items) {
+              menuItems = items;
+              return const SizedBox(key: menuKey);
+            },
+          ),
+        );
+        await tester.pumpAndSettle();
+      }
+
+      Future<void> longPress(WidgetTester tester, Offset offset) async {
+        final origin = tester.getTopLeft(find.byType(TerminalView));
+        final gesture = await tester.startGesture(origin + offset);
+        await tester.pump(const Duration(milliseconds: 600));
+        await gesture.up();
+        await tester.pump();
+        await tester.pump();
+      }
+
+      List<ContextMenuButtonType> itemTypes() => [
+        for (final item in menuItems) item.type,
+      ];
+
+      testWidgets('shows Copy, Paste and Select All after a long press', (
+        tester,
+      ) async {
+        await pumpSubject(tester);
+
+        await longPress(tester, const Offset(24, 8));
+
+        expect(find.byKey(menuKey), findsOneWidget);
+        expect(itemTypes(), [
+          ContextMenuButtonType.copy,
+          ContextMenuButtonType.paste,
+          ContextMenuButtonType.selectAll,
+        ]);
+      });
+
+      testWidgets('shows no menu without a builder', (tester) async {
+        writeUtf8(controller, 'alpha bravo');
+        await tester.pumpWidget(
+          wrapInApp(
+            controller: controller,
+            showKeyboard: false,
+            platform: TargetPlatform.android,
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        await longPress(tester, const Offset(24, 8));
+
+        expect(find.byKey(menuKey), findsNothing);
+        expect(controller.hasSelection, isTrue);
+      });
+
+      testWidgets('a long press on blank space offers only Paste', (
+        tester,
+      ) async {
+        await pumpSubject(tester);
+
+        await longPress(tester, const Offset(200, 60));
+
+        expect(controller.hasSelection, isFalse);
+        expect(find.byKey(menuKey), findsOneWidget);
+        expect(itemTypes(), [
+          ContextMenuButtonType.paste,
+          ContextMenuButtonType.selectAll,
+        ]);
+      });
+
+      testWidgets('a long press selects the word under the finger', (
+        tester,
+      ) async {
+        await pumpSubject(tester);
+
+        await longPress(tester, const Offset(24, 8));
+
+        expect(controller.selectedText(), 'alpha');
+      });
+
+      testWidgets('Copy copies the selection and clears it', (tester) async {
+        await pumpSubject(tester);
+        await longPress(tester, const Offset(24, 8));
+        final selected = controller.selectedText();
+
+        menuItems.first.onPressed!();
+        await tester.pump();
+
+        expect(copied, [selected]);
+        expect(controller.hasSelection, isFalse);
+        expect(find.byKey(menuKey), findsNothing);
+      });
+
+      testWidgets('a tap hides the menu', (tester) async {
+        await pumpSubject(tester);
+        await longPress(tester, const Offset(24, 8));
+
+        await tester.tapAt(
+          tester.getTopLeft(find.byType(TerminalView)) + const Offset(200, 60),
+        );
+        await tester.pump();
+
+        expect(find.byKey(menuKey), findsNothing);
+      });
+
+      testWidgets('dragging a handle hides the menu until it is released', (
+        tester,
+      ) async {
+        await pumpSubject(tester);
+        await longPress(tester, const Offset(24, 8));
+
+        final gesture = await tester.startGesture(
+          tester.getCenter(find.byKey(endHandle)),
+        );
+        await gesture.moveBy(const Offset(40, 0));
+        await tester.pump();
+        expect(find.byKey(menuKey), findsNothing);
+
+        await gesture.up();
+        await tester.pump(const Duration(milliseconds: 1));
+        await tester.pump();
+        expect(find.byKey(menuKey), findsOneWidget);
+      });
+
+      testWidgets('Select All selects everything and shows the menu again', (
+        tester,
+      ) async {
+        await pumpSubject(tester);
+        await longPress(tester, const Offset(24, 8));
+
+        menuItems.last.onPressed!();
+        await tester.pump(const Duration(milliseconds: 200));
+        await tester.pump();
+
+        expect(
+          controller.selectedText().trim(),
+          'alpha bravo charlie delta echo foxtrot golf',
+        );
+        expect(find.byKey(menuKey), findsOneWidget);
+        expect(itemTypes().first, ContextMenuButtonType.copy);
       });
     });
 

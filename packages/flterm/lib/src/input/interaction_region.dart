@@ -1,12 +1,21 @@
+import 'dart:async';
+
 import 'package:flutter/foundation.dart' show ValueGetter, ValueListenable;
 import 'package:flutter/gestures.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 import 'package:libghostty/libghostty.dart'
-    show Mods, MouseAction, MouseButton, Position, Selection;
+    show
+        Mods,
+        MouseAction,
+        MouseButton,
+        Position,
+        Selection,
+        SelectionGestureBehaviors;
 import 'package:meta/meta.dart';
 
 import '../foundation.dart';
+import '../foundation/viewport_selection.dart';
 import '../links/link_interaction.dart';
 import '../links/link_settings.dart';
 import 'input_message.dart';
@@ -16,6 +25,7 @@ import 'scroll_gesture_region.dart';
 import 'selection_handles.dart';
 import 'selection_modifier.dart';
 import 'selection_session.dart';
+import 'terminal_context_menu.dart';
 
 _MouseTarget _mouseTarget(InteractionRegion value) =>
     (send: value.onMouseInput, readVirtualMods: value.readVirtualMods);
@@ -43,6 +53,7 @@ final class const InteractionRegion({
   super.key,
   final ValueChanged<ActivatedLink>? onLinkActivate,
   final ValueGetter<bool>? onContentInteraction,
+  final TerminalContextMenu? contextMenu,
   required final Widget child,
   required final LinkInteraction links,
   required final CellMetrics metrics,
@@ -76,7 +87,18 @@ final class _InteractionRegionState() extends State<InteractionRegion> {
       kBackMouseButton |
       kForwardMouseButton;
 
+  static const _menuReshowDelay = Duration(milliseconds: 150);
+  static const _longPressBehaviors = SelectionGestureBehaviors(
+    singleClick: .word,
+    doubleClick: .word,
+    tripleClick: .line,
+  );
+
   final _activePointers = <int, _TrackedPointer>{};
+  Timer? _contextMenuTimer;
+  Offset? _longPressPosition;
+  var _longPressBlank = false;
+  var _longPressSelecting = false;
   _DragState? _drag;
   int? _interactionPointer;
   Duration? _interactionTimeStamp;
@@ -128,7 +150,7 @@ final class _InteractionRegionState() extends State<InteractionRegion> {
             onDragEnd: _endDrag,
             onLongPressStart: _handleLongPressStart,
             onLongPressMoveUpdate: _handleLongPressMoveUpdate,
-            onLongPressUp: _endDrag,
+            onLongPressUp: _handleLongPressUp,
             child: widget.child,
           ),
         ),
@@ -148,7 +170,7 @@ final class _InteractionRegionState() extends State<InteractionRegion> {
                 _selectionHandlesVisible &&
                 widget.settings.touchSelectionHandles,
             magnifierConfiguration: widget.settings.magnifierConfiguration,
-            onDragStateChanged: (active) => _selectionHandleDragActive = active,
+            onDragStateChanged: _handleSelectionHandleDrag,
             onContentInteraction: _consumeContentInteraction,
             terminalBackground: widget.terminalBackground,
             blockSelectionModifier: widget.settings.blockSelectionModifier,
@@ -184,6 +206,7 @@ final class _InteractionRegionState() extends State<InteractionRegion> {
       _selectionHandleDragActive = false;
       _visibleHandleSelectionSnapshot = null;
       _selectionHandlesVisible = false;
+      _hideContextMenu();
       final selection = selectionChanged
           ? oldWidget.selection
           : widget.selection;
@@ -197,10 +220,15 @@ final class _InteractionRegionState() extends State<InteractionRegion> {
       _visibleHandleSelectionSnapshot = null;
       _selectionHandlesVisible = false;
     }
+    if (widget.contextMenu != oldWidget.contextMenu) {
+      _contextMenuTimer?.cancel();
+      oldWidget.contextMenu?.hide();
+    }
   }
 
   @override
   void dispose() {
+    _hideContextMenu();
     widget.selection.removeListener(_handleSelectionChanged);
     _cancelSelectionInteraction(widget.selection);
     _releaseTrackedPointers();
@@ -337,33 +365,80 @@ final class _InteractionRegionState() extends State<InteractionRegion> {
       _clearDrag();
       return;
     }
-    if (_drag != null) _updateDrag(details.localPosition);
+    final drag = _drag;
+    if (drag == null) return;
+    if (_longPressBlank) {
+      _longPressBlank = false;
+      _handleSelectionPress(drag.localPosition, _interactionTimeStamp);
+      _showSelectionHandles();
+    }
+    _updateDrag(details.localPosition);
   }
 
   void _handleLongPressStart(LongPressStartDetails details) {
+    _longPressSelecting = false;
+    _longPressBlank = false;
     if (_consumeTap || _consumeContentInteraction()) {
       _consumeTap = true;
       _cancelSelectionInteraction(widget.selection, clearSelection: true);
       return;
     }
     Focus.maybeOf(context)?.requestFocus();
+    _hideContextMenu();
     if (_terminalOwnsInteraction) return;
     if (!widget.settings.longPressSelection) {
       _cancelSelectionPress();
       return;
     }
-    _startDrag(
-      details.localPosition,
-      rectangle: widget.settings.longPressSelectionShape == .rectangle,
-      beginPress: _pressCell == null,
-      timeStamp: _interactionTimeStamp,
-    );
-    if (widget.settings.touchSelectionHandles && !_selectionHandlesVisible) {
-      _visibleHandleSelectionSnapshot = _selectionSnapshotOf(
-        widget.selection.selection,
+    _longPressSelecting = true;
+    _longPressPosition = details.localPosition;
+    final rectangle = widget.settings.longPressSelectionShape == .rectangle;
+    if (rectangle || _isBlockModifierPressed()) {
+      _startDrag(
+        details.localPosition,
+        rectangle: rectangle,
+        beginPress: _pressCell == null,
+        timeStamp: _interactionTimeStamp,
       );
-      setState(() => _selectionHandlesVisible = true);
+    } else {
+      widget.selection.cancelGesture();
+      _pressCell = null;
+      _startDrag(details.localPosition, timeStamp: _interactionTimeStamp);
+      _handleSelectionPress(
+        details.localPosition,
+        _interactionTimeStamp,
+        behaviors: _longPressBehaviors,
+      );
+      if (widget.selection.selectedText().trim().isEmpty) {
+        widget.selection.cancelGesture();
+        _pressCell = null;
+        _longPressBlank = true;
+        return;
+      }
     }
+    _showSelectionHandles();
+  }
+
+  void _handleLongPressUp() {
+    final position = _drag?.localPosition ?? _longPressPosition;
+    final selecting = _longPressSelecting;
+    _longPressSelecting = false;
+    _longPressPosition = null;
+    if (_longPressBlank) {
+      _longPressBlank = false;
+      _clearDrag();
+    }
+    _endDrag();
+    if (selecting && position != null) _showContextMenu(position);
+  }
+
+  void _handleMenuSelectAll() {
+    final menu = widget.contextMenu;
+    if (menu == null || !mounted) return;
+    menu.selectAll();
+    _showSelectionHandles(force: true);
+    _contextMenuTimer?.cancel();
+    _contextMenuTimer = Timer(_menuReshowDelay, _showContextMenu);
   }
 
   bool _handleModifierKey(KeyEvent _) {
@@ -396,7 +471,11 @@ final class _InteractionRegionState() extends State<InteractionRegion> {
     }
   }
 
-  void _handleSelectionPress(Offset position, Duration? timeStamp) {
+  void _handleSelectionPress(
+    Offset position,
+    Duration? timeStamp, {
+    SelectionGestureBehaviors? behaviors,
+  }) {
     final settings = widget.settings;
     final cell = widget.metrics.cellAt(position);
     _updateSelection(
@@ -404,7 +483,7 @@ final class _InteractionRegionState() extends State<InteractionRegion> {
         SelectionPressInput(
           pixelX: position.dx,
           pixelY: position.dy,
-          behaviors: settings.selectionBehaviors,
+          behaviors: behaviors ?? settings.selectionBehaviors,
           wordBoundaries: settings.wordBoundaries,
           repeatDistance: kDoubleTapSlop,
           repeatInterval: kDoubleTapTimeout,
@@ -590,10 +669,91 @@ final class _InteractionRegionState() extends State<InteractionRegion> {
     }
   }
 
+  void _handleSelectionHandleDrag(bool active) {
+    _selectionHandleDragActive = active;
+    _contextMenuTimer?.cancel();
+    if (active) {
+      widget.contextMenu?.hide();
+    } else {
+      _contextMenuTimer = Timer(Duration.zero, _showContextMenu);
+    }
+  }
+
+  void _showSelectionHandles({bool force = false}) {
+    if (!widget.settings.touchSelectionHandles) return;
+    if (_selectionHandlesVisible && !force) return;
+    _visibleHandleSelectionSnapshot = _selectionSnapshotOf(
+      widget.selection.selection,
+    );
+    setState(() => _selectionHandlesVisible = true);
+  }
+
+  void _hideContextMenu() {
+    _contextMenuTimer?.cancel();
+    _contextMenuTimer = null;
+    widget.contextMenu?.hide();
+  }
+
   void _hideSelectionHandles() {
+    _hideContextMenu();
     if (!_selectionHandlesVisible) return;
     _visibleHandleSelectionSnapshot = null;
     setState(() => _selectionHandlesVisible = false);
+  }
+
+  Rect? _selectionBounds() {
+    final selection = widget.selection.selection;
+    if (selection == null) return null;
+    final range = ViewportSelection.resolve(
+      selection,
+      rows: widget.selection.rows,
+      cols: widget.selection.columns,
+      viewportOffset: widget.selection.scrollbar.offset,
+    );
+    if (range == null) return null;
+    var startCol = range.startColumn(range.firstRow);
+    var endCol = range.endColumn(range.firstRow);
+    for (var row = range.firstRow + 1; row <= range.lastRow; row++) {
+      if (range.startColumn(row) < startCol) startCol = range.startColumn(row);
+      if (range.endColumn(row) > endCol) endCol = range.endColumn(row);
+    }
+    final metrics = widget.metrics;
+    return Rect.fromLTRB(
+      startCol * metrics.cellWidth,
+      range.firstRow * metrics.cellHeight,
+      endCol * metrics.cellWidth,
+      (range.lastRow + 1) * metrics.cellHeight,
+    );
+  }
+
+  void _showContextMenu([Offset? pressPosition]) {
+    _contextMenuTimer = null;
+    final menu = widget.contextMenu;
+    if (menu == null || !menu.enabled || !mounted) return;
+    if (pressPosition == null &&
+        (!_selectionHandlesVisible || _selectionHandleDragActive)) {
+      return;
+    }
+    final box = context.findRenderObject();
+    if (box is! RenderBox || !box.hasSize) return;
+    final local =
+        _selectionBounds() ??
+        (pressPosition == null
+            ? null
+            : widget.metrics.cellRect(
+                widget.metrics.cellAt(pressPosition),
+                Offset.zero,
+              ));
+    if (local == null) return;
+    final visible = local.intersect(Offset.zero & box.size);
+    if (visible.isEmpty) return;
+    unawaited(
+      menu.show(
+        context,
+        target: MatrixUtils.transformRect(box.getTransformTo(null), visible),
+        onSelectAll: _handleMenuSelectAll,
+      ),
+    );
   }
 
   bool _isBlockModifierPressed() {

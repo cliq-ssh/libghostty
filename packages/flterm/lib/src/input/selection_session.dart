@@ -131,6 +131,8 @@ final class SelectionInteraction._(final SelectionSession _selection)
     _selection.invalidate();
   }
 
+  String selectedText() => _selection.selectedText();
+
   void resetGesture() {
     if (_disposed) return;
     _wordBoundaryCodepoints = null;

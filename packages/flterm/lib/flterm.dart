@@ -78,6 +78,7 @@ export 'src/foundation/terminal_theme.dart'
         SearchTheme,
         SelectionTheme,
         TerminalTheme;
+export 'src/input/terminal_context_menu.dart' show TerminalContextMenuBuilder;
 export 'src/links/activation_modifier.dart' show ActivationModifier;
 export 'src/links/link_settings.dart'
     show

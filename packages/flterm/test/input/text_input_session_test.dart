@@ -1,3 +1,4 @@
+import 'package:fake_async/fake_async.dart';
 import 'package:flterm/src/input/text_input_session.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -62,6 +63,63 @@ void main() {
     });
 
     tearDown(() => handler.detach());
+
+    group('armPaste', () {
+      late List<String> pastes;
+
+      TextEditingDeltaInsertion insertion(String text) =>
+          TextEditingDeltaInsertion(
+            oldText: ' ',
+            textInserted: text,
+            insertionOffset: 1,
+            selection: TextSelection.collapsed(offset: 1 + text.length),
+            composing: TextRange.empty,
+          );
+
+      setUp(() {
+        pastes = [];
+        handler.onPaste = pastes.add;
+      });
+
+      test('routes the next insertion to onPaste', () {
+        handler
+          ..armPaste()
+          ..updateEditingValueWithDeltas([insertion('one\ntwo')])
+          ..updateEditingValueWithDeltas([insertion('b')]);
+
+        expect(pastes, ['one\ntwo']);
+        expect(commits, ['b']);
+        expect(newlines, isEmpty);
+      });
+
+      test('types insertions again once disarmed', () {
+        handler
+          ..armPaste()
+          ..disarmPaste()
+          ..updateEditingValueWithDeltas([insertion('a')]);
+
+        expect(pastes, isEmpty);
+        expect(commits, ['a']);
+      });
+
+      test('a deferred disarm still pastes within the grace period', () {
+        fakeAsync((async) {
+          handler
+            ..armPaste()
+            ..disarmPaste(deferred: true)
+            ..updateEditingValueWithDeltas([insertion('x')]);
+          expect(pastes, ['x']);
+
+          handler
+            ..armPaste()
+            ..disarmPaste(deferred: true);
+          async.elapse(const Duration(milliseconds: 400));
+          handler.updateEditingValueWithDeltas([insertion('y')]);
+          expect(pastes, ['x']);
+          expect(commits, ['y']);
+        });
+      });
+    });
 
     group('updateEditingValueWithDeltas', () {
       test('commits inserted text', () {

@@ -26,6 +26,7 @@ typedef TextInputGeometryChanged = void Function({
 @internal
 final class TextInputSession() with DeltaTextInputClient {
   static const _newlineActionDedupeWindow = Duration(milliseconds: 100);
+  static const _pasteDisarmDelay = Duration(milliseconds: 300);
   static const _sentinel = TextEditingValue(
     selection: .collapsed(offset: 1),
     text: ' ',
@@ -42,8 +43,11 @@ final class TextInputSession() with DeltaTextInputClient {
   var _newlineDeltasToSuppress = 0;
   VoidCallback? _onNewline;
   ValueChanged<int>? _onDelete;
+  ValueChanged<String>? _onPaste;
   ValueChanged<String>? _onPreeditChanged;
   ValueChanged<String>? _onTextCommitted;
+  var _pasteArmed = false;
+  Timer? _pasteDisarmTimer;
   TextEditingValue _value = _sentinel;
   int? _viewId;
 
@@ -76,6 +80,8 @@ final class TextInputSession() with DeltaTextInputClient {
   set onDelete(ValueChanged<int>? callback) => _onDelete = callback;
 
   set onNewline(VoidCallback? callback) => _onNewline = callback;
+
+  set onPaste(ValueChanged<String>? callback) => _onPaste = callback;
 
   set onPreeditChanged(ValueChanged<String>? callback) {
     _onPreeditChanged = callback;
@@ -131,7 +137,19 @@ final class TextInputSession() with DeltaTextInputClient {
     return true;
   }
 
+  void armPaste() {
+    _pasteDisarmTimer?.cancel();
+    _pasteDisarmTimer = null;
+    _pasteArmed = true;
+  }
+
   void detach() => _closeConnection();
+
+  void disarmPaste({bool deferred = false}) {
+    if (!deferred) return _clearPasteArmed();
+    if (!_pasteArmed || _pasteDisarmTimer != null) return;
+    _pasteDisarmTimer = Timer(_pasteDisarmDelay, _clearPasteArmed);
+  }
 
   @override
   void didChangeInputControl(TextInputControl? _, TextInputControl? _) {}
@@ -249,6 +267,12 @@ final class TextInputSession() with DeltaTextInputClient {
     _committedCompositionEdit = .none;
   }
 
+  void _clearPasteArmed() {
+    _pasteDisarmTimer?.cancel();
+    _pasteDisarmTimer = null;
+    _pasteArmed = false;
+  }
+
   void _clearNewlineActionSuppression() {
     _newlineActionDedupeTimer?.cancel();
     _newlineActionDedupeTimer = null;
@@ -272,6 +296,13 @@ final class TextInputSession() with DeltaTextInputClient {
   }
 
   void _commitInputText(String text, {required bool fromComposition}) {
+    if (_pasteArmed && _onPaste != null) {
+      _clearPasteArmed();
+      _onPaste?.call(text);
+      _clearCommittedCompositionEdit();
+      _resetBuffer();
+      return;
+    }
     _commitText(text);
     _committedCompositionEdit =
         text.isNotEmpty && (fromComposition || text.isImeLikeCommit)
@@ -415,6 +446,7 @@ final class TextInputSession() with DeltaTextInputClient {
         _hadVisiblePreeditText || _value.terminalComposingText.isNotEmpty;
     _value = _sentinel;
     _clearNewlineActionSuppression();
+    _clearPasteArmed();
     _clearCommittedCompositionEdit();
     _hadVisiblePreeditText = false;
     if (hadVisiblePreeditText) _onPreeditChanged?.call('');

@@ -8,6 +8,7 @@ import '../controller/terminal_controller.dart';
 import '../foundation.dart';
 import '../foundation/viewport_selection.dart';
 import '../input/interaction_region.dart';
+import '../input/terminal_context_menu.dart';
 import '../links/link_interaction.dart';
 import '../links/link_settings.dart';
 import '../rendering.dart';
@@ -153,6 +154,14 @@ class const TerminalView({
   /// Controls which selection gestures are enabled and how they behave.
   final TerminalGestureSettings gestureSettings =
       const TerminalGestureSettings(),
+
+  /// Builds the touch edit menu with Copy, Paste and Select All.
+  ///
+  /// No menu is shown when null.
+  final TerminalContextMenuBuilder? contextMenuBuilder,
+
+  /// Whether to use the native iOS edit menu where supported.
+  final bool useSystemContextMenu = true,
 }) extends StatefulWidget {
   @override
   State<TerminalView> createState() => _TerminalViewState();
@@ -162,6 +171,18 @@ final class _TerminalViewState()
     extends State<TerminalView>
     with WidgetsBindingObserver {
   late ViewAttachment _attachment;
+  late final _contextMenu = TerminalContextMenu(
+    TerminalContextMenuActions(
+      hasSelection: () => _controller.hasSelection,
+      inputAttached: () => _attachment.inputAttached,
+      copy: _copySelection,
+      paste: () => unawaited(_handlePaste()),
+      selectAll: () => _controller.selectAll(),
+      armPaste: () => _attachment.armPaste(),
+      disarmPaste: ({deferred = false}) =>
+          _attachment.disarmPaste(deferred: deferred),
+    ),
+  );
   late Listenable _overlayChanges;
   double? _devicePixelRatio;
   late FocusNode _focusNode;
@@ -223,6 +244,11 @@ final class _TerminalViewState()
                   onContentInteraction:
                       _attachment.interruptRenderHoldForInteraction,
                   onViewportRowChanged: _attachment.handleViewportRowChanged,
+                  contextMenu: widget.contextMenuBuilder == null
+                      ? null
+                      : (_contextMenu
+                          ..builder = widget.contextMenuBuilder
+                          ..useSystemMenu = widget.useSystemContextMenu),
                   child: ListenableBuilder(
                     listenable: _controller.search,
                     builder: (context, _) {
@@ -333,6 +359,7 @@ final class _TerminalViewState()
   @override
   void deactivate() {
     _active = false;
+    _contextMenu.hide();
     WidgetsBinding.instance.removeObserver(this);
     PaintingBinding.instance.systemFonts.removeListener(_onSystemFontsChanged);
     _disposeAttachment();
@@ -382,6 +409,7 @@ final class _TerminalViewState()
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
     PaintingBinding.instance.systemFonts.removeListener(_onSystemFontsChanged);
+    _contextMenu.dispose();
     if (_active) _disposeAttachment();
     _links.dispose();
     if (widget.focusNode == null) _focusNode.dispose();
@@ -419,7 +447,16 @@ final class _TerminalViewState()
     _attachment.dispose();
   }
 
+  void _copySelection() {
+    final text = _controller.selectedText();
+    if (text.isNotEmpty) {
+      unawaited(Clipboard.setData(ClipboardData(text: text)));
+    }
+    _controller.clearSelection();
+  }
+
   void _handleFocusChange(bool focused) {
+    if (!focused) _contextMenu.hide();
     if (focused && widget.showKeyboard) _attachment.showKeyboard();
   }
 

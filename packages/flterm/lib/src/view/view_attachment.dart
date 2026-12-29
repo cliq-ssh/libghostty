@@ -47,6 +47,7 @@ final class ViewAttachment._(
       ..onTextCommitted = _controller._handleTextCommitted
       ..onDelete = _controller._handleTextDeleted
       ..onNewline = _controller._handleTextNewline
+      ..onPaste = _controller.paste
       ..onPreeditChanged = _handlePreeditChanged;
     selectionInput = _controller.createSelectionInteraction();
     _interaction = ValueNotifier(_readInteractionState());
@@ -304,6 +305,13 @@ final class ViewAttachment._(
 
   Mods readVirtualMods() =>
       _controller.isDisposed ? const .none() : _controller.virtualMods;
+
+  void armPaste() => _textInput.armPaste();
+
+  void disarmPaste({bool deferred = false}) =>
+      _textInput.disarmPaste(deferred: deferred);
+
+  bool get inputAttached => _textInput.isAttached;
 
   void requestFocus() => _focusNode?.requestFocus();
 
