@@ -6,7 +6,6 @@ import 'package:libghostty/libghostty.dart' show GridRef, Position, Selection;
 
 import '../controller/terminal_controller.dart';
 import '../foundation.dart';
-import '../foundation/viewport_selection.dart';
 import '../input/interaction_region.dart';
 import '../input/terminal_context_menu.dart';
 import '../links/link_interaction.dart';

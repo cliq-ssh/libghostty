@@ -5,8 +5,8 @@ import 'dart:ui';
 import 'package:libghostty/libghostty.dart';
 
 import '../foundation/cell_metrics.dart';
+import '../foundation/cell_range.dart';
 import '../foundation/terminal_theme.dart';
-import '../foundation/viewport_selection.dart';
 import '../links/link_snapshot.dart';
 import 'atlas/atlas.dart';
 import 'atlas/sprite_buffer.dart';
@@ -80,6 +80,7 @@ class FrameBuilder(
   final RowIterator _rows;
   final CellIterator _cells;
   final RenderState _renderState;
+  RenderState get renderState => _renderState;
   final RowDirtyTracker _dirtyRows;
   final Map<RenderRowId, _DecodedRow> _decodedRows = {};
   var _slotIds = <RenderRowId?>[];
@@ -195,7 +196,8 @@ class FrameBuilder(
       _build(dirty == .clean ? .partial : dirty, linkSnapshot);
       if (terminalDirty || terminalChanged) _renderState.clean();
     }
-    // Cursor-only focus/blink changes can admit ink while every row is clean.
+    // Admit row glyphs in grid order before looking up the cursor overlay.
+    if (terminalDirty || terminalChanged) _cursorBuilder.refreshGlyph();
     _atlas.ensureImage();
   }
 
@@ -247,6 +249,7 @@ class FrameBuilder(
     _state.preeditActive = preedit.active;
     _decodedRows.clear();
     _build(.full, links);
+    _cursorBuilder.refreshGlyph();
     _atlas.ensureImage();
     _renderState.clean();
   }

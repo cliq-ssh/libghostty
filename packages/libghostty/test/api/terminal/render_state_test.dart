@@ -1,10 +1,11 @@
+import 'dart:convert';
 import 'dart:typed_data';
 
 import 'package:libghostty/libghostty.dart';
 import 'package:test/test.dart';
 
 import '../../helpers/setup.dart';
-import 'helpers/cell_reader.dart';
+import 'helpers/cell_reader.dart' show cellReads, expectInvalidCells;
 
 void main() {
   setUpAll(() => testEnvironment);
@@ -32,6 +33,14 @@ void main() {
         rows.dirty = false;
       }
       renderState.dirty = .clean;
+    }
+
+    bool isRowDirty(int row) {
+      rows.reset(renderState);
+      while (rows.next()) {
+        if (rows.index == row) return rows.dirty;
+      }
+      throw StateError('Row $row not found');
     }
 
     group('update', () {
@@ -107,6 +116,85 @@ void main() {
       });
     });
 
+    test('resolves virtual and relative images from the captured rows', () {
+      terminal
+        ..kittyImageStorageLimit = 1 << 20
+        ..resize(cols: 10, rows: 5, cellWidthPx: 10, cellHeightPx: 10)
+        ..write(
+          utf8.encode(
+            '\x1b_Ga=T,f=24,i=1,p=1,s=1,v=2,U=1,c=2,r=1;////////\x1b\\'
+            '\x1b_Ga=p,i=1,p=2,P=1,Q=1,H=2,V=1,c=1,r=1\x1b\\'
+            '\x1b[2;4H\x1b[38;5;1;58;5;1m\u{10eeee}\u{10eeee}',
+          ),
+        );
+      renderState.update(terminal);
+      final generation = renderState.imagePlacementsGeneration;
+      final placements = renderState.kittyPlacements();
+      final run = placements.singleWhere((p) => p.kind == .virtual);
+      expect(run.imageId, 1);
+      expect(
+        run.imageGeneration,
+        KittyGraphics.of(terminal)!.image(1)!.generation,
+      );
+      expect(run.placementId, 1);
+      expect(run.z, -1);
+      expect(run.layer, ImageLayer.belowText);
+      expect(run.xOffset, 8);
+      expect(run.viewportCol, 3);
+      expect(run.viewportRow, 1);
+      expect(run.sourceHeight, 2);
+      expect(run.pixelWidth, 5);
+      final child = placements.singleWhere((p) => p.kind == .relative);
+      expect(child.viewportCol, 5);
+      expect(child.viewportRow, 2);
+      terminal.write(utf8.encode('\x1b[2J'));
+      expect(renderState.kittyPlacements(), placements);
+      renderState.update(terminal);
+      expect(renderState.imagePlacementsGeneration, isNot(generation));
+      expect(renderState.kittyPlacements(), isEmpty);
+    });
+
+    test('preserves signed coordinates and layer of a clipped image', () {
+      terminal
+        ..kittyImageStorageLimit = 1 << 20
+        ..resize(cols: 8, rows: 2, cellWidthPx: 8, cellHeightPx: 16)
+        ..write(
+          utf8.encode(
+            '\x1b_Ga=T,f=24,i=2,s=1,v=1,c=1,r=2,C=1,z=-1073741825;/wAA\x1b\\'
+            '\x1b[2;1H\n',
+          ),
+        );
+      renderState.update(terminal);
+      final placement = renderState.kittyPlacements().single;
+      expect(placement.kind, RenderStateKittyPlacementKind.fixed);
+      expect(placement.z, -1073741825);
+      expect(placement.layer, ImageLayer.belowBackground);
+      expect(placement.viewportRow, -1);
+      expect(placement.pixelHeight, 32);
+    });
+
+    test('captures images that are visible only in overscan', () {
+      terminal
+        ..kittyImageStorageLimit = 1 << 20
+        ..resize(cols: 8, rows: 2, cellWidthPx: 8, cellHeightPx: 16)
+        ..write(
+          utf8.encode(
+            '\x1b_Ga=T,f=24,i=2,s=1,v=1,c=1,r=1,C=1;/wAA\x1b\\'
+            '\x1b[2;1H\n',
+          ),
+        );
+      renderState.update(terminal);
+      expect(renderState.kittyPlacements(), isEmpty);
+
+      renderState
+        ..overscanRequest = const RenderOverscan(above: 1, below: 0)
+        ..update(terminal);
+      final placement = renderState.kittyPlacements().single;
+      expect(placement.imageId, 2);
+      expect(placement.viewportRow, -1);
+      expect(placement.gridRows, 1);
+    });
+
     group('dispose', () {
       test('is idempotent', () {
         renderState.dispose();
@@ -118,6 +206,8 @@ void main() {
         renderState.dispose();
 
         expect(() => renderState.cols, throwsStateError);
+        expect(renderState.kittyPlacements, throwsStateError);
+        expect(() => renderState.imagePlacementsGeneration, throwsStateError);
         expect(() => renderState.update(terminal), throwsStateError);
       });
     });
@@ -134,6 +224,7 @@ void main() {
         expect(colors.foreground, const RgbColor(1, 2, 3));
         expect(colors.background, const RgbColor(4, 5, 6));
         expect(colors.cursor, const RgbColor(7, 8, 9));
+        expect(colors.palette, hasLength(256));
         final original = colors.palette[7];
         expect(
           () => colors.palette[7] = colors.background,
@@ -217,16 +308,6 @@ void main() {
     });
 
     group('dirty', () {
-      test('writing content makes the state dirty', () {
-        renderState.update(terminal);
-        clearDirty();
-        terminal.write(Uint8List.fromList('A'.codeUnits));
-
-        renderState.update(terminal);
-
-        expect(renderState.dirty, isNot(DirtyState.clean));
-      });
-
       test('reports partial dirty state for written text', () {
         renderState.update(terminal);
         clearDirty();
@@ -254,6 +335,7 @@ void main() {
         renderState.update(terminal);
 
         expect(renderState.dirty, DirtyState.clean);
+        expect(isRowDirty(0), isFalse);
       });
 
       test('accumulates changes across multiple writes', () {
@@ -289,33 +371,13 @@ void main() {
       });
     });
 
-    group('isRowDirty', () {
-      test('reports a written row as dirty', () {
-        renderState.update(terminal);
-        clearDirty();
-        terminal.write(Uint8List.fromList('Hello'.codeUnits));
-
-        renderState.update(terminal);
-
-        expect(isRowDirty(renderState, 0), isTrue);
-      });
-
-      test('reports an unwritten row as clean', () {
-        renderState.update(terminal);
-        clearDirty();
-        terminal.write(Uint8List.fromList('Hello'.codeUnits));
-
-        renderState.update(terminal);
-
-        expect(isRowDirty(renderState, 1), isFalse);
-      });
-
+    group('RowIterator.dirty', () {
       test('clears row dirty state through the row iterator', () {
         terminal.write(Uint8List.fromList('Hello'.codeUnits));
         renderState.update(terminal);
         clearDirty();
 
-        expect(isRowDirty(renderState, 0), isFalse);
+        expect(isRowDirty(0), isFalse);
       });
 
       test('tracks multiple dirty rows independently', () {
@@ -325,21 +387,157 @@ void main() {
 
         renderState.update(terminal);
 
-        expect(isRowDirty(renderState, 0), isTrue);
-        expect(isRowDirty(renderState, 1), isTrue);
-        expect(isRowDirty(renderState, 2), isFalse);
+        expect(isRowDirty(0), isTrue);
+        expect(isRowDirty(1), isTrue);
+        expect(isRowDirty(2), isFalse);
       });
+    });
+  });
 
-      test('keeps a row clean after a cursor-only move', () {
-        terminal.write(Uint8List.fromList('Hello'.codeUnits));
-        renderState.update(terminal);
-        clearDirty();
-        terminal.write(Uint8List.fromList('\x1b[H'.codeUnits));
+  group('RowIterator / CellIterator', () {
+    late Terminal terminal;
+    late RenderState state;
+    late RowIterator rows;
+    late CellIterator cells;
 
-        renderState.update(terminal);
+    setUp(() {
+      terminal = Terminal(cols: 3, rows: 2);
+      state = RenderState();
+      rows = RowIterator();
+      cells = CellIterator();
 
-        expect(isRowDirty(renderState, 0), isFalse);
+      terminal.write(Uint8List.fromList('AB\r\nCD'.codeUnits));
+      state.update(terminal);
+
+      rows.reset(state);
+
+      expect(rows.next(), isTrue);
+
+      cells.reset(rows);
+
+      expect(cells.next(), isTrue);
+      expect(cells.content, 'A');
+    });
+
+    tearDown(() {
+      cells.dispose();
+      rows.dispose();
+      state.dispose();
+      terminal.dispose();
+    });
+
+    final rowInvalidations = <String, void Function()>{
+      'render update': () => state.update(terminal),
+      'render disposal': () => state.dispose(),
+      'row disposal': () => rows.dispose(),
+    };
+    final invalidations = <String, void Function()>{
+      ...rowInvalidations,
+      'row reset': () => rows.reset(state),
+      'row advance': () => expect(rows.next(), isTrue),
+      'dirty row advance': () => expect(rows.nextDirty(), isTrue),
+      'row exhaustion': () {
+        expect(rows.next(), isTrue);
+        expect(rows.next(), isFalse);
+      },
+      'dirty row exhaustion': () {
+        expect(rows.nextDirty(), isTrue);
+        expect(rows.nextDirty(), isFalse);
+      },
+      'cell disposal': () => cells.dispose(),
+    };
+
+    for (final entry in invalidations.entries) {
+      test('rejects every cell read and navigation after ${entry.key}', () {
+        for (final read in cellReads.values) {
+          read(cells);
+        }
+
+        entry.value();
+
+        expectInvalidCells(cells);
       });
+    }
+
+    for (final entry in rowInvalidations.entries) {
+      test('rejects row reads and navigation after ${entry.key}', () {
+        entry.value();
+
+        final reads = <String, Object? Function()>{
+          'dirty': () => rows.dirty,
+          'hasGrapheme': () => rows.hasGrapheme,
+          'hasHyperlink': () => rows.hasHyperlink,
+          'hasKittyVirtualPlaceholder': () => rows.hasKittyVirtualPlaceholder,
+          'hasStyled': () => rows.hasStyled,
+          'index': () => rows.index,
+          'viewportY': () => rows.viewportY,
+          'id': () => rows.id,
+          'selection': () => rows.selection,
+          'semanticPrompt': () => rows.semanticPrompt,
+          'wrap': () => rows.wrap,
+          'wrapContinuation': () => rows.wrapContinuation,
+        };
+        for (final read in reads.entries) {
+          expect(read.value, throwsStateError, reason: read.key);
+        }
+        expect(() => rows.dirty = false, throwsStateError);
+        expect(rows.next, throwsStateError);
+        expect(rows.nextDirty, throwsStateError);
+      });
+    }
+
+    test('validates reset targets before replacing a usable binding', () {
+      final unbound = RowIterator();
+      final disposed = RenderState()..dispose();
+      addTearDown(unbound.dispose);
+
+      expect(() => cells.reset(unbound), throwsStateError);
+      expect(cells.content, 'A');
+
+      expect(() => rows.reset(disposed), throwsStateError);
+      expect(cells.content, 'A');
+
+      expect(cells.next(), isTrue);
+      expect(cells.content, 'B');
+    });
+
+    test('can rebind stale cells only to a current positioned row', () {
+      state.update(terminal);
+
+      expect(() => cells.reset(rows), throwsStateError);
+
+      rows.reset(state);
+
+      expect(() => cells.reset(rows), throwsStateError);
+
+      expect(rows.next(), isTrue);
+
+      cells.reset(rows);
+
+      expect(cells.next(), isTrue);
+      expect(cells.content, 'A');
+
+      cells.select(1);
+      expect(cells.content, 'B');
+    });
+
+    test('snapshot reads remain valid after terminal disposal', () {
+      terminal.dispose();
+      expect(cells.content, 'A');
+      expect(cells.codepoint, 65);
+
+      expect(cells.next(), isTrue);
+      expect(cells.content, 'B');
+
+      expect(rows.next(), isTrue);
+
+      cells.reset(rows);
+
+      expect(cells.next(), isTrue);
+      expect(cells.content, 'C');
+
+      expect(() => state.update(terminal), throwsStateError);
+      expect(cells.content, 'C');
     });
   });
 }

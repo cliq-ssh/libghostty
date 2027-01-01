@@ -9,6 +9,7 @@ import 'package:flterm/src/foundation.dart';
 import 'package:flterm/src/input/interaction_region.dart';
 import 'package:flterm/src/input/selection_session.dart' show SelectionEndpoint;
 import 'package:flterm/src/links/link_interaction.dart';
+import 'package:flterm/src/links/link_resolver.dart';
 import 'package:flterm/src/links/link_settings.dart';
 import 'package:flutter/foundation.dart'
     show TargetPlatform, debugDefaultTargetPlatformOverride;
@@ -104,10 +105,7 @@ void main() {
           rows: rows,
           cellWidth: metrics.cellWidth,
           cellHeight: metrics.cellHeight,
-          paddingLeft: 0,
-          paddingRight: 0,
-          paddingTop: 0,
-          paddingBottom: 0,
+          padding: .zero,
           devicePixelRatio: 1,
         ),
       );
@@ -163,9 +161,9 @@ void main() {
           terminal: terminalFor(controller),
           rows: 24,
           cols: 80,
-          cwd: null,
         ),
-        settings: LinkSettings(modifier: .none, onActivate: (_) {}),
+        settings: const LinkSettings(modifier: null),
+        activationEnabled: true,
         idleStyle: const HyperlinkStyle(),
       );
       return links;
@@ -1424,10 +1422,7 @@ void main() {
               rows: 24,
               cellWidth: defaultMetrics.cellWidth,
               cellHeight: defaultMetrics.cellHeight,
-              paddingLeft: 0,
-              paddingRight: 0,
-              paddingTop: 0,
-              paddingBottom: 0,
+              padding: .zero,
               devicePixelRatio: 1,
             ),
           );

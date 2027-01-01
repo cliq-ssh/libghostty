@@ -15,7 +15,6 @@ import 'package:libghostty/libghostty.dart'
 import 'package:meta/meta.dart';
 
 import '../foundation.dart';
-import '../foundation/viewport_selection.dart';
 import '../links/link_interaction.dart';
 import '../links/link_settings.dart';
 import 'input_message.dart';
@@ -851,18 +850,16 @@ final class _InteractionRegionState() extends State<InteractionRegion> {
     MouseButton? button,
     required _MouseTarget target,
   }) {
-    target.send(
-      MouseInput(
-        action: action,
-        anyButtonPressed: _activePointers.values.any(
-          (pointer) => pointer.buttons != 0,
-        ),
-        button: button,
-        mods: readPointerModifiers(target.readVirtualMods()),
-        pixelX: position.dx,
-        pixelY: position.dy,
+    target.send((
+      action: action,
+      anyButtonPressed: _activePointers.values.any(
+        (pointer) => pointer.buttons != 0,
       ),
-    );
+      button: button,
+      mods: readPointerModifiers(target.readVirtualMods()),
+      pixelX: position.dx,
+      pixelY: position.dy,
+    ));
   }
 
   void _startAutoScroll() {

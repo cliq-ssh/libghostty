@@ -379,7 +379,7 @@ final class ViewAttachment._(
     final terminalMods = consumedMods.hasCtrl ? mods ^ const Mods.ctrl() : mods;
     final composing =
         _textInput.hasActiveComposition || _preeditText.isNotEmpty;
-    final input = KeyInput(
+    final input = (
       key: key,
       action: action,
       mods: terminalMods,
@@ -436,7 +436,7 @@ final class ViewAttachment._(
     if (focused) {
       _textInput.ensureAttached();
     } else {
-      _textInput.hide();
+      _textInput.detach();
     }
   }
 
@@ -459,7 +459,7 @@ final class ViewAttachment._(
 
   TerminalInteractionState _readInteractionState() {
     final state = _controller._state;
-    return TerminalInteractionState(
+    return (
       activeScreen: state.activeScreen,
       mouseTracking: state.mouseTracking,
       alternateScroll: state.alternateScroll,
@@ -522,16 +522,15 @@ final class ViewAttachment._(
   void _syncLinks() {
     final idleStyle = _idleLinkStyle;
     if (idleStyle == null) return;
-    final cwd = terminal.pwd;
     final grid = terminal.geometry;
     links.update(
       context: LinkContext(
         terminal: terminal,
         rows: grid.rows,
         cols: grid.cols,
-        cwd: cwd.isEmpty ? null : cwd,
       ),
       settings: _linkSettings,
+      activationEnabled: _linkSettings.onActivate != null,
       idleStyle: idleStyle,
     );
   }
